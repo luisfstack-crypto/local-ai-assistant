@@ -1,0 +1,19 @@
+=== SYSTEM CORE ARCHITECTURE AND PURPOSE ===
+El Gestor Inteligente de Trámites Locales es una plataforma diseñada para despachos legales y de administración pública. Permite organizar solicitudes, validar datos, disminuir el trabajo manual, detectar errores de forma temprana y automatizar flujos administrativos de cierre. Opera offline para asegurar la privacidad total de los datos ciudadanos y eliminar los costos por tokens consumidos de servicios cloud externos.
+
+=== STATE MACHINE CONSTRAINTS ===
+Cada trámite registrado en la base de datos transita de forma controlada por los siguientes estados:
+- pending: Fase inicial del trámite. Aún no ha sido validado estructuralmente.
+- processing: Ciclo simulado donde el sistema ejecuta el pipeline de procesamiento automático.
+- completed: El trámite cumple con todas las reglas y datos mandatorios (CURP, RFC y NSS).
+- rejected: El trámite no cumple con el formato o viola reglas de validación estructurales.
+- manual_review: Estado asignado de forma automática cuando hacen falta datos esenciales pero se requiere auditoría humana.
+- failed: Ocurrió una excepción del sistema durante el procesamiento o una falla de lógica inesperada.
+
+=== ARCHITECTURAL ROLE DIVISION ===
+- Procesamiento en Backend (Python): Gestiona de forma determinista la lógica de negocio, las transacciones a SQLite, la creación de archivos físicos y las validaciones de datos tradicionales.
+- LLM Local (Ollama): Actúa como un ruteador semántico interpretando la intención del usuario para traducirla a un formato estructurado JSON. Sintetiza explicaciones y respuestas conversacionales en base a la información determinista inyectada por el backend.
+
+=== RAG VS FUNCTION CALLING GUIDELINES ===
+- RAG (Generación Aumentada por Recuperación): Se ejecuta de manera EXCLUSIVA cuando el operador pregunta sobre arquitectura, justificación del uso de IA local, flujos técnicos de estados de trámites, o políticas de operación internas descritas en la documentación estática.
+- Function Calling (Llamadas a Funciones): Se invoca de manera EXCLUSIVA cuando el operador solicita realizar una acción de negocio o consultar datos dinámicos en base de datos (crear registros, validar un trámite existente, listar pendientes, emitir un cierre administrativo real, o calcular métricas del día).
