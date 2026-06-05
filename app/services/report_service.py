@@ -3,6 +3,7 @@ from typing import Dict, Any
 from app.database import get_db_connection
 from app.config import REPORTS_DIR
 
+
 class ReportService:
     @staticmethod
     def calculate_metrics() -> Dict[str, Any]:
@@ -10,12 +11,12 @@ class ReportService:
         with get_db_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT 
-                    COUNT(*), 
-                    SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END), 
-                    SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 
-                    SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END), 
-                    SUM(processed_by_automation) 
+                SELECT
+                    COUNT(*),
+                    SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END),
+                    SUM(processed_by_automation)
                 FROM procedures
             """)
             row = cursor.fetchone()
@@ -29,20 +30,37 @@ class ReportService:
 
     @staticmethod
     def emit_physical_report(limit: int = 10) -> str:
-        """Escribe y guarda un reporte físico (.txt) en disco."""
+        """Genera un archivo .txt de cierre administrativo en español.
+
+        Args:
+            limit: Cantidad máxima de registros a considerar (default: 10).
+
+        Returns:
+            Ruta del archivo de reporte generado.
+        """
         metrics = ReportService.calculate_metrics()
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        report_filename = REPORTS_DIR / f"administrative_closure_{timestamp}.txt"
-        
+        report_filename = REPORTS_DIR / f"cierre_administrativo_{timestamp}.txt"
+
         with open(report_filename, "w", encoding="utf-8") as file:
-            file.write("=== ADMINISTRATIVE CLOSURE REPORT ===\n")
-            file.write(f"Generated At: {datetime.datetime.now().isoformat()}\n")
-            file.write("------------------------------------\n")
-            file.write(f"Total Cached Procedures: {metrics['total_records']}\n")
-            file.write(f"Completed Cycles: {metrics['completed']}\n")
-            file.write(f"Pending Backlog: {metrics['pending']}\n")
-            file.write(f"Execution Failures: {metrics['failed']}\n")
-            file.write(f"Autonomous Pipeline Executions: {metrics['automated_count']}\n")
-            file.write("====================================\n")
-            
+            file.write("=" * 50 + "\n")
+            file.write("   REPORTE DE CIERRE ADMINISTRATIVO\n")
+            file.write("=" * 50 + "\n")
+            file.write(f"Fecha de generación: {datetime.datetime.now().strftime('%d/%m/%Y %H:%M:%S')}\n")
+            file.write(f"Límite de registros: {limit}\n")
+            file.write("-" * 50 + "\n")
+            file.write(f"Total de trámites registrados: {metrics['total_records']}\n")
+            file.write(f"Completados exitosamente: {metrics['completed']}\n")
+            file.write(f"Pendientes por procesar: {metrics['pending']}\n")
+            file.write(f"Fallos en ejecución: {metrics['failed']}\n")
+            file.write(f"Procesados por automatización: {metrics['automated_count']}\n")
+            file.write("-" * 50 + "\n")
+            file.write("Observaciones:\n")
+            file.write(f"  - Trámites completados: {metrics['completed']}\n")
+            file.write(f"  - Trámites en cola: {metrics['pending']}\n")
+            file.write(f"  - Tasa de automatización: {((metrics['automated_count'] / max(metrics['total_records'], 1)) * 100):.1f}%\n")
+            file.write("=" * 50 + "\n")
+            file.write("   CIERRE ADMINISTRATIVO GENERADO AUTOMÁTICAMENTE\n")
+            file.write("=" * 50 + "\n")
+
         return str(report_filename)

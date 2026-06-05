@@ -9,7 +9,23 @@ env/
 *.pyo
 *.pyd
 
-# Bases de datos locales y almacenamiento físico
-storage/
+# Bases de datos locales
 *.db
 *.sqlite3
+
+# Almacenamiento generado
+storage/
+logs/
+
+# Archivos de entorno
+.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
