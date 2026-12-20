@@ -1,7 +1,9 @@
 import json
+from contextvars import ContextVar
 import requests
 from typing import Dict, Any, List, Optional
-from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL, FC_MODE
+from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL, FC_MODE, OLLAMA_CHAT_TIMEOUT, OLLAMA_DISCOVERY_TIMEOUT
+from app.llm.errors import OllamaError
 from app.logger import logger
 
 TOOL_SCHEMAS = [
@@ -177,11 +179,11 @@ def _build_tools_messages(original_messages: List[Dict[str, str]]) -> List[Dict[
 
 
 class LocalOllamaClient:
-    _mode_used: str = "unknown"
+    _mode_used = ContextVar("ollama_mode", default="unknown")
 
     @staticmethod
     def get_mode() -> str:
-        return LocalOllamaClient._mode_used
+        return LocalOllamaClient._mode_used.get()
 
     @staticmethod
     def prompt_inference(messages: List[Dict[str, str]], options: Optional[Dict[str, Any]] = None, *, routing: bool = True) -> str:
@@ -201,13 +203,13 @@ class LocalOllamaClient:
             try:
                 tools_messages = _build_tools_messages(messages)
                 tools_payload = {**payload, "messages": tools_messages, "tools": TOOL_SCHEMAS}
-                response = requests.post(url, json=tools_payload, timeout=60)
+                response = requests.post(url, json=tools_payload, timeout=OLLAMA_CHAT_TIMEOUT)
                 response.raise_for_status()
                 data = response.json()
                 msg = data.get("message", {})
 
                 if "tool_calls" in msg and msg["tool_calls"]:
-                    LocalOllamaClient._mode_used = "nativo_tools"
+                    LocalOllamaClient._mode_used.set("nativo_tools")
                     logger.info("Modo nativo tools activado - tool_calls recibido")
                     tool_call = msg["tool_calls"][0]
                     func_info = tool_call.get("function", {})
@@ -229,7 +231,7 @@ class LocalOllamaClient:
                     return json.dumps({"tool_name": tool_name, "arguments": args_dict}, ensure_ascii=False)
 
                 if msg.get("content"):
-                    LocalOllamaClient._mode_used = "nativo_tools_sin_call"
+                    LocalOllamaClient._mode_used.set("nativo_tools_sin_call")
                     logger.info("Modo nativo tools - respuesta textual (sin tool_call)")
                     # A native reply can be a clarification; the JSON prompt
                     # normalizes it to a registered tool or ask_user.
@@ -237,43 +239,60 @@ class LocalOllamaClient:
                 else:
                     logger.warning("Modo nativo tools: respuesta sin tool_calls ni contenido")
             except requests.exceptions.Timeout:
-                logger.warning("Timeout en modo tools nativo, usando mensajes originales para fallback")
+                raise OllamaError("Ollama inference timed out.", 504) from None
             except requests.exceptions.ConnectionError:
-                raise ConnectionError(
-                    f"No se pudo conectar a Ollama en {OLLAMA_BASE_URL}. "
-                    "Verifica que el servicio esté activo: sudo systemctl status ollama"
-                )
-            except Exception as e:
-                logger.warning(f"Error en modo tools nativo ({e}), usando mensajes originales para fallback")
+                raise OllamaError("Ollama is unavailable.", 503) from None
+            except requests.exceptions.HTTPError as exc:
+                if exc.response is not None and exc.response.status_code == 404:
+                    raise OllamaError("The configured chat model is unavailable.", 503) from None
+                logger.warning("Native tools failed; trying JSON routing.")
+            except Exception:
+                logger.warning("Native tools failed; trying JSON routing.")
 
         # Fallback: usar los mensajes originales (incluyen SYSTEM_ROUTING_PROMPT)
         if routing:
-            LocalOllamaClient._mode_used = "prompt_json"
+            LocalOllamaClient._mode_used.set("prompt_json")
             payload["format"] = "json"
             logger.info("Modo fallback: prompt JSON (sin tools nativo)")
 
         try:
-            response = requests.post(url, json=payload, timeout=45)
+            response = requests.post(url, json=payload, timeout=OLLAMA_CHAT_TIMEOUT)
             response.raise_for_status()
             return response.json()["message"]["content"]
         except requests.exceptions.Timeout:
-            if not routing:
-                raise RuntimeError("Ollama excedió el tiempo de espera durante la síntesis.")
-            return json.dumps({
-                "tool_name": "error",
-                "arguments": {"message": "Error: Timeout de conexión con Ollama. El modelo tardó más de 45 segundos."}
-            }, ensure_ascii=False)
+            raise OllamaError("Ollama inference timed out.", 504) from None
         except requests.exceptions.ConnectionError:
-            if not routing:
-                raise ConnectionError(f"No se pudo conectar a Ollama en {OLLAMA_BASE_URL}.")
-            return json.dumps({
-                "tool_name": "error",
-                "arguments": {"message": f"Error: No se pudo conectar a Ollama en {OLLAMA_BASE_URL}. Verifica que el servicio esté activo."}
-            }, ensure_ascii=False)
-        except Exception as e:
-            if not routing:
-                raise
-            return json.dumps({
-                "tool_name": "error",
-                "arguments": {"message": f"Error de inferencia: {str(e)}"}
-            }, ensure_ascii=False)
+            raise OllamaError("Ollama is unavailable.", 503) from None
+        except requests.exceptions.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                raise OllamaError("The configured chat model is unavailable.", 503) from None
+            raise OllamaError("Ollama rejected the inference request.") from None
+        except Exception:
+            raise OllamaError("Invalid response from Ollama.") from None
+
+    @staticmethod
+    def installed_models() -> list[str]:
+        """List local models without initiating inference or pulling models."""
+        try:
+            response = requests.get(
+                f"{OLLAMA_BASE_URL}/api/tags", timeout=OLLAMA_DISCOVERY_TIMEOUT
+            )
+            response.raise_for_status()
+            return [item["name"] for item in response.json()["models"]]
+        except requests.exceptions.Timeout:
+            raise OllamaError("Ollama discovery timed out.", 504) from None
+        except requests.exceptions.ConnectionError:
+            raise OllamaError("Ollama is unavailable.", 503) from None
+        except Exception:
+            raise OllamaError("Unable to read installed Ollama models.") from None
+
+    @staticmethod
+    def has_model(model: str, installed: list[str]) -> bool:
+        def canonical(name: str) -> str:
+            return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+        return canonical(model) in {canonical(name) for name in installed}
+
+    @staticmethod
+    def require_model(model: str) -> None:
+        if not LocalOllamaClient.has_model(model, LocalOllamaClient.installed_models()):
+            raise OllamaError(f"Configured model '{model}' is not installed.", 503)

@@ -8,6 +8,9 @@ from app.tools.tramite_tools import crear_tramite, listar_tramites, cambiar_esta
 from app.tools.validation_tools import validar_datos_tramite, procesar_tramite_simulado
 from app.tools.report_tools import obtener_tramites_pendientes, obtener_tramites_fallidos, generar_reporte_cierre, generar_resumen_del_dia, buscar_conocimiento_sistema
 from app.logger import logger, log_error, log_warning
+from app.llm.errors import OllamaError
+from pydantic import TypeAdapter, Field
+from typing import Annotated
 
 class FunctionalToolRouter:
     def __init__(self):
@@ -59,7 +62,7 @@ class FunctionalToolRouter:
 
         return parsed
 
-    def route_and_execute(self, raw_llm_output: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    def route_and_execute(self, raw_llm_output: str, *, allow_mutations: bool = True) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         metrics = {
             "tool_selected": "none",
             "arguments_extracted": {},
@@ -83,7 +86,7 @@ class FunctionalToolRouter:
             metrics["tool_selected"] = tool_name
             metrics["arguments_extracted"] = args
 
-            logger.info(f"Router: tool={tool_name}, args={args}")
+            logger.info("Router received a tool selection")
 
             if tool_name == "ask_user":
                 metrics["missing_parameters_flag"] = True
@@ -97,6 +100,16 @@ class FunctionalToolRouter:
                 error_msg = f"La herramienta '{tool_name}' no está registrada en el backend."
                 log_error("route_and_execute", error_msg)
                 raise ValueError(error_msg)
+
+            if not allow_mutations and tool_name in {
+                "crear_tramite", "cambiar_estado_tramite",
+                "procesar_tramite_simulado", "generar_reporte_cierre",
+            }:
+                metrics["confirmation_required"] = True
+                metrics["missing_parameters_flag"] = True
+                return {"is_fallback": True, "payload": {
+                    "message": "This action requires explicit permission."
+                }}, metrics
 
             target_func = self.tool_registry[tool_name]
             sig = inspect.signature(target_func)
@@ -127,6 +140,20 @@ class FunctionalToolRouter:
                     }
                 }, metrics
 
+            # Restrict model-controlled sizes and types before invoking an allowlisted tool.
+            for key, value in filtered_args.items():
+                if value is None and sig.parameters[key].default is None:
+                    continue
+                if key in {"limite", "tramite_id"}:
+                    bound = 100 if key == "limite" else 2**63 - 1
+                    filtered_args[key] = TypeAdapter(
+                        Annotated[int, Field(strict=True, ge=1, le=bound)]
+                    ).validate_python(value)
+                else:
+                    filtered_args[key] = TypeAdapter(
+                        Annotated[str, Field(min_length=1, max_length=4000)]
+                    ).validate_python(value)
+
             start_time = time.perf_counter()
             execution_outcome = target_func(**filtered_args)
             latency = (time.perf_counter() - start_time) * 1000
@@ -140,6 +167,11 @@ class FunctionalToolRouter:
             logger.info(f"Ejecución exitosa: {tool_name} en {latency:.2f}ms")
 
             return {"is_fallback": False, "payload": execution_outcome}, metrics
+
+        except OllamaError as e:
+            metrics["error_captured"] = str(e)
+            metrics["upstream_status"] = e.status_code
+            return {"error_state": True, "payload": {"error": str(e)}}, metrics
 
         except json.JSONDecodeError as e:
             metrics["execution_success"] = False

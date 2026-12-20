@@ -5,7 +5,8 @@ sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
 import requests
 import chromadb
 from chromadb.config import Settings
-from app.config import CHROMA_PATH, OLLAMA_BASE_URL, EMBEDDING_MODEL
+from app.config import CHROMA_PATH, OLLAMA_BASE_URL, EMBEDDING_MODEL, OLLAMA_EMBED_TIMEOUT
+from app.llm.errors import OllamaError
 
 class OllamaEmbeddingBridge:
     """
@@ -27,7 +28,7 @@ class OllamaEmbeddingBridge:
                     res = requests.post(
                         f"{OLLAMA_BASE_URL}/api/embed",
                         json={"model": EMBEDDING_MODEL, "input": text},
-                        timeout=15
+                        timeout=OLLAMA_EMBED_TIMEOUT
                     )
                     
                     if res.status_code == 200:
@@ -40,11 +41,10 @@ class OllamaEmbeddingBridge:
                         self.use_legacy_api = True
                     else:
                         res.raise_for_status()
+                except requests.exceptions.Timeout:
+                    raise OllamaError("Ollama embedding request timed out.", 504) from None
                 except requests.exceptions.ConnectionError:
-                    raise ConnectionError(
-                        f"No se pudo conectar al servidor de Ollama en {OLLAMA_BASE_URL}. "
-                        "Por favor, verifica si el servicio está activo con: 'systemctl status ollama'"
-                    )
+                    raise OllamaError("Ollama is unavailable.", 503) from None
                 except Exception:
                     # Ante cualquier fallo inesperado, intentamos usar el fallback clásico
                     self.use_legacy_api = True
@@ -55,7 +55,7 @@ class OllamaEmbeddingBridge:
                     res = requests.post(
                         f"{OLLAMA_BASE_URL}/api/embeddings",
                         json={"model": EMBEDDING_MODEL, "prompt": text},
-                        timeout=15
+                        timeout=OLLAMA_EMBED_TIMEOUT
                     )
                     
                     # Manejo explícito de error de modelo faltante en Ollama
@@ -63,9 +63,9 @@ class OllamaEmbeddingBridge:
                         response_data = res.json() if res.content else {}
                         error_msg = response_data.get("error", "")
                         if "not found" in error_msg.lower() or "nomic-embed-text" in error_msg.lower():
-                            raise RuntimeError(
+                            raise OllamaError(
                                 f"El modelo de embeddings '{EMBEDDING_MODEL}' no está instalado en tu Ollama. "
-                                f"Por favor, abre otra terminal y ejecuta: 'ollama pull {EMBEDDING_MODEL}'"
+                                f"El modelo debe instalarse antes de utilizar RAG.", 503
                             )
                     
                     res.raise_for_status()
@@ -78,12 +78,12 @@ class OllamaEmbeddingBridge:
                         raise KeyError(
                             f"La respuesta clásica de Ollama no contiene la clave 'embedding': {response_data}"
                         )
+                except requests.exceptions.Timeout:
+                    raise OllamaError("Ollama embedding request timed out.", 504) from None
                 except requests.exceptions.ConnectionError:
-                    raise ConnectionError(
-                        f"No se pudo conectar al servidor de Ollama en {OLLAMA_BASE_URL} durante el fallback."
-                    )
+                    raise OllamaError("Ollama is unavailable.", 503) from None
                 except requests.exceptions.HTTPError as http_err:
-                    raise RuntimeError(f"Fallo HTTP crítico en Ollama (Fallback): {http_err}")
+                    raise OllamaError("Ollama rejected the embedding request.") from None
             
             # Si ambos flujos fallan, lanzamos una excepción descriptiva
             if not success:

@@ -7,6 +7,7 @@ Asistente de IA centrado en la privacidad para gestionar flujos de trabajo local
 [English](README.md) · [Español](README.es.md)
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![FastAPI](https://img.shields.io/badge/FastAPI-REST-009688)
 ![Ollama](https://img.shields.io/badge/Ollama-local-black)
 ![SQLite](https://img.shields.io/badge/SQLite-database-003B57)
 ![ChromaDB](https://img.shields.io/badge/ChromaDB-RAG-orange)
@@ -14,11 +15,12 @@ Asistente de IA centrado en la privacidad para gestionar flujos de trabajo local
 
 ## Descripción
 
-Local AI Assistant es un simulador de flujos administrativos desde terminal que conecta solicitudes en lenguaje natural con lógica de negocio de Python. Ayuda a reducir tareas repetitivas de registro, detectar datos incompletos y consultar documentación operativa dispersa, manteniendo la inferencia y el almacenamiento en el equipo local por defecto.
+Local AI Assistant es un simulador de flujos administrativos con CLI y API REST local que conecta solicitudes en lenguaje natural con lógica de negocio de Python. Ayuda a reducir tareas repetitivas de registro, detectar datos incompletos y consultar documentación operativa dispersa, manteniendo la inferencia y el almacenamiento en el equipo local por defecto.
 
 ## Funcionalidades
 
 - Creación, listado y actualización de trámites en SQLite.
+- Backend FastAPI versionado con CRUD, filtros, paginación, estadísticas y documentación interactiva.
 - Comprobación de presencia de CURP, RFC y NSS y simulación del procesamiento automático.
 - Consulta de colas pendientes, en revisión manual y fallidas.
 - Generación de reportes de texto y métricas administrativas agregadas.
@@ -27,27 +29,28 @@ Local AI Assistant es un simulador de flujos administrativos desde terminal que 
 
 ## Tecnologías y arquitectura
 
-Python orquesta el flujo; Ollama proporciona chat y embeddings a través de su API HTTP (Requests). SQLite almacena trámites y entradas de auditoría, ChromaDB almacena vectores de conocimiento, Rich presenta la CLI, python-dotenv carga la configuración y pytest verifica el backend.
+FastAPI expone la interfaz REST con validación Pydantic de solicitudes y respuestas. Python orquesta el flujo; Ollama proporciona chat y embeddings a través de su API HTTP (Requests). SQLite almacena trámites y entradas de auditoría, ChromaDB almacena vectores de conocimiento, Rich presenta la CLI, python-dotenv carga la configuración y pytest verifica el backend.
 
 ```mermaid
 flowchart TD
     U[Operador] --> C[Terminal Rich]
-    C --> O[Ollama: selección de herramienta]
-    O --> R[Router Python]
-    R --> T[Herramientas administrativas]
+    W[Cliente HTTP] --> A[FastAPI /api/v1]
+    C --> H[Servicio de chat compartido]
+    A --> H
+    H --> O[Chat Ollama]
+    H --> R[Router de herramientas registradas]
+    R --> T[Diez herramientas administrativas]
     T --> S[Servicios]
+    A --> S
     S --> D[(SQLite)]
     S --> F[Reportes TXT]
-    R --> V[Recuperador RAG]
-    K[knowledge_base.txt] --> I[Ingesta]
-    I --> E[Embeddings de Ollama]
-    V --> E
-    E --> B[(ChromaDB)]
-    B --> V
-    V --> C
-    S --> C
-    C --> L[Ollama: síntesis]
-    L --> U
+    T --> V[Recuperador RAG]
+    A --> V
+    V --> E[Embeddings de Ollama]
+    V --> B[(ChromaDB)]
+    K[Base de conocimiento] --> I[Ingesta]
+    I --> E
+    I --> B
 ```
 
 ### RAG
@@ -84,6 +87,8 @@ El router verifica el nombre registrado, detecta parámetros faltantes, descarta
 ```text
 local-ai-assistant/
 ├── app/
+│   ├── api.py             # FastAPI REST API
+│   ├── api_models.py      # REST Pydantic schemas
 │   ├── main.py            # Orquestador de terminal
 │   ├── config.py          # Entorno y rutas
 │   ├── database.py        # Esquema y conexiones SQLite
@@ -93,9 +98,12 @@ local-ai-assistant/
 │   ├── rag/               # Fuente, ingesta y recuperación
 │   ├── services/          # Lógica de datos y reportes
 │   └── tools/             # Operaciones administrativas
+├── docs/en/              # API reference (EN)
+├── docs/es/              # API reference (ES)
 ├── docs/archive/          # Documentación académica original
 ├── tests/                 # Pruebas automatizadas
 ├── probar_function_calling.py
+├── run_api.sh
 ├── setup_project.sh
 ├── requirements.txt
 ├── .env.example
@@ -159,6 +167,50 @@ python -m app.rag.ingest
 python -m app.main
 ```
 
+## Backend REST
+
+En el entorno virtual existente instala las dependencias actualizadas e inicia el servidor:
+
+```bash
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+./run_api.sh
+# Alternativamente:
+python -m uvicorn app.api:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Abre [Swagger UI](http://127.0.0.1:8000/docs), [ReDoc](http://127.0.0.1:8000/redoc) o el [esquema OpenAPI](http://127.0.0.1:8000/openapi.json).
+
+```bash
+API=http://127.0.0.1:8000/api/v1
+curl "$API/health"
+curl "$API/status"
+curl "$API/workflows?status=pending&limit=20&offset=0"
+curl -X POST "$API/workflows" -H 'Content-Type: application/json' \
+  -d '{"applicant_name":"Ana García","procedure_type":"licencia"}'
+curl "$API/statistics"
+curl -X POST "$API/chat" -H 'Content-Type: application/json' \
+  -d '{"message":"Lista los trámites pendientes"}'
+```
+
+Las operaciones SQLite funcionan incluso con Ollama desconectado. Chat y búsqueda requieren los modelos instalados y la búsqueda requiere el índice de conocimiento. Las modificaciones por chat requieren `allow_mutations: true`. La eliminación requiere `X-Confirm-Delete: true`. Consulta la [referencia de la API](docs/es/api-reference.md) para todos los endpoints y códigos de error.
+
+### Variables de entorno
+
+| Variable | Predeterminado | Propósito |
+| --- | --- | --- |
+| DATABASE_PATH | storage/app_data.db | Archivo SQLite |
+| LOGS_DIR | logs | Directorio de registros de ejecución |
+| OLLAMA_BASE_URL | http://localhost:11434 | Endpoint HTTP local de Ollama |
+| OLLAMA_MODEL | llama3.2 | Modelo de conversación |
+| EMBEDDING_MODEL | nomic-embed-text | Modelo de embeddings |
+| FC_MODE | auto | Herramientas nativas con alternativa JSON |
+| API_PORT | 8000 | Puerto utilizado por run_api.sh |
+| API_CORS_ORIGINS | http://localhost:5173,http://127.0.0.1:5173 | Orígenes Vite de confianza |
+| OLLAMA_DISCOVERY_TIMEOUT | 3 | Tiempo de descubrimiento de modelos en segundos |
+| OLLAMA_CHAT_TIMEOUT | 60 | Tiempo de chat en segundos por solicitud HTTP |
+| OLLAMA_EMBED_TIMEOUT | 15 | Tiempo de embeddings en segundos por solicitud HTTP |
+
 ## Ejemplos de uso
 
 La interfaz y las respuestas actuales están en español. Prueba las siguientes solicitudes con datos ficticios:
@@ -189,7 +241,7 @@ DATABASE_PATH="$(mktemp -d)/manual.db" python probar_function_calling.py
 ## Privacidad y limitaciones
 
 - Por defecto, el chat y los embeddings se envían a Ollama en localhost y los datos se persisten localmente. La telemetría anonimizada de ChromaDB está desactivada. La instalación y descarga de modelos requieren internet.
-- Cambiar `OLLAMA_BASE_URL` puede enviar consultas, identificadores y contexto recuperado a otro equipo. Los logs y las bases pueden contener datos de entrada y se almacenan sin cifrado a nivel de aplicación. Utiliza registros ficticios en este prototipo.
+- Cambiar `OLLAMA_BASE_URL` puede enviar consultas, identificadores y contexto recuperado a otro equipo. El registro de ejecución recoge metadatos operativos sin guardar prompts, argumentos ni resultados de herramientas. Las bases y los logs anteriores pueden contener datos personales y se almacenan sin cifrado a nivel de aplicación. Utiliza registros ficticios en este prototipo.
 - El enrutamiento depende del modelo y del hardware. Se ejecuta la primera llamada nativa por solicitud y las solicitudes son independientes.
 - La validación de identificadores comprueba su presencia. El procesamiento es simulado, sin integraciones gubernamentales externas ni restricciones obligatorias de transición de estados.
 - El RAG cubre la documentación estática incluida. Las respuestas y resúmenes del modelo pueden ser inexactos.
@@ -197,7 +249,7 @@ DATABASE_PATH="$(mktemp -d)/manual.db" python probar_function_calling.py
 
 ## Roadmap
 
-Consulta [ROADMAP.md](ROADMAP.md) para conocer la API, interfaz web, panel administrativo, contenerización, CI e interfaz de terminal bilingüe previstos.
+Consulta [ROADMAP.md](ROADMAP.md) para conocer la API completada y los planes de interfaz web, panel administrativo, contenerización, CI e interfaz de terminal bilingüe previstos.
 
 ## Autor
 

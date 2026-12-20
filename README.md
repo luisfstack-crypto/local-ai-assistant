@@ -5,6 +5,7 @@
 [English](README.md) · [Español](README.es.md)
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![FastAPI](https://img.shields.io/badge/FastAPI-REST-009688)
 ![Ollama](https://img.shields.io/badge/Ollama-local-black)
 ![SQLite](https://img.shields.io/badge/SQLite-database-003B57)
 ![ChromaDB](https://img.shields.io/badge/ChromaDB-RAG-orange)
@@ -12,11 +13,12 @@
 
 ## Overview
 
-Local AI Assistant is a terminal-based administrative workflow simulator that connects natural-language requests to Python business logic. It addresses repetitive record management, incomplete application data and fragmented access to operational documentation, while keeping inference and storage on a local machine by default.
+Local AI Assistant is a local CLI and REST API for administrative workflow simulation that connects natural-language requests to Python business logic. It addresses repetitive record management, incomplete application data and fragmented access to operational documentation, while keeping inference and storage on a local machine by default.
 
 ## Features
 
 - Create, list and update administrative procedure records in SQLite.
+- Versioned FastAPI backend with CRUD, filtering, pagination, statistics and interactive documentation.
 - Check the presence of CURP, RFC and NSS identifiers, and simulate automated processing.
 - Retrieve pending, manual-review and failed queues.
 - Generate text reports and aggregate administrative metrics.
@@ -25,27 +27,28 @@ Local AI Assistant is a terminal-based administrative workflow simulator that co
 
 ## Technology and architecture
 
-Python orchestrates the workflow. Ollama provides chat and embeddings through its HTTP API (Requests). SQLite stores procedure records and audit entries, ChromaDB stores knowledge vectors, Rich renders the CLI, python-dotenv loads settings and pytest exercises the backend.
+FastAPI exposes the REST interface with Pydantic request and response validation. Python orchestrates the workflow. Ollama provides chat and embeddings through its HTTP API (Requests). SQLite stores procedure records and audit entries, ChromaDB stores knowledge vectors, Rich renders the CLI, python-dotenv loads settings and pytest exercises the backend.
 
 ```mermaid
 flowchart TD
     U[Operator] --> C[Rich CLI]
-    C --> O[Ollama chat: routing]
-    O --> R[Python tool router]
-    R --> T[Administrative tools]
+    W[HTTP client] --> A[FastAPI /api/v1]
+    C --> H[Shared chat service]
+    A --> H
+    H --> O[Ollama chat]
+    H --> R[Allowlisted tool router]
+    R --> T[Ten administrative tools]
     T --> S[Services]
+    A --> S
     S --> D[(SQLite)]
     S --> F[TXT reports]
-    R --> V[RAG retriever]
-    K[knowledge_base.txt] --> I[Ingestion]
-    I --> E[Ollama embeddings]
-    V --> E
-    E --> B[(ChromaDB)]
-    B --> V
-    V --> C
-    S --> C
-    C --> L[Ollama chat: synthesis]
-    L --> U
+    T --> V[RAG retriever]
+    A --> V
+    V --> E[Ollama embeddings]
+    V --> B[(ChromaDB)]
+    K[Knowledge base] --> I[Ingestion]
+    I --> E
+    I --> B
 ```
 
 ### RAG
@@ -82,6 +85,8 @@ The router checks the registered tool name, detects missing parameters, discards
 ```text
 local-ai-assistant/
 ├── app/
+│   ├── api.py             # FastAPI REST API
+│   ├── api_models.py      # REST Pydantic schemas
 │   ├── main.py            # Terminal orchestrator
 │   ├── config.py          # Environment and paths
 │   ├── database.py        # SQLite schema and connections
@@ -91,9 +96,12 @@ local-ai-assistant/
 │   ├── rag/               # Knowledge source, ingestion and retrieval
 │   ├── services/          # Database and reporting logic
 │   └── tools/             # Callable administrative operations
+├── docs/en/              # API reference (EN)
+├── docs/es/              # API reference (ES)
 ├── docs/archive/          # Original academic documentation
 ├── tests/                 # Automated tests
 ├── probar_function_calling.py
+├── run_api.sh
 ├── setup_project.sh
 ├── requirements.txt
 ├── .env.example
@@ -157,6 +165,50 @@ python -m app.rag.ingest
 python -m app.main
 ```
 
+## REST backend
+
+In the existing virtual environment, install the updated dependencies and start the server:
+
+```bash
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+./run_api.sh
+# Alternatively:
+python -m uvicorn app.api:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Open [Swagger UI](http://127.0.0.1:8000/docs), [ReDoc](http://127.0.0.1:8000/redoc) or the [OpenAPI schema](http://127.0.0.1:8000/openapi.json).
+
+```bash
+API=http://127.0.0.1:8000/api/v1
+curl "$API/health"
+curl "$API/status"
+curl "$API/workflows?status=pending&limit=20&offset=0"
+curl -X POST "$API/workflows" -H 'Content-Type: application/json' \
+  -d '{"applicant_name":"Ana García","procedure_type":"licencia"}'
+curl "$API/statistics"
+curl -X POST "$API/chat" -H 'Content-Type: application/json' \
+  -d '{"message":"Lista los trámites pendientes"}'
+```
+
+SQLite operations work even when Ollama is offline. Chat and knowledge search require installed models, and search requires the indexed knowledge base. Chat mutations require explicit `allow_mutations: true`; deletion requires `X-Confirm-Delete: true`. See the [API reference](docs/en/api-reference.md) for all endpoints and error codes.
+
+### Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| DATABASE_PATH | storage/app_data.db | SQLite file path |
+| LOGS_DIR | logs | Execution log directory |
+| OLLAMA_BASE_URL | http://localhost:11434 | Local Ollama HTTP endpoint |
+| OLLAMA_MODEL | llama3.2 | Chat model |
+| EMBEDDING_MODEL | nomic-embed-text | Embedding model |
+| FC_MODE | auto | Native tools with JSON fallback |
+| API_PORT | 8000 | Port used by run_api.sh |
+| API_CORS_ORIGINS | http://localhost:5173,http://127.0.0.1:5173 | Trusted Vite origins |
+| OLLAMA_DISCOVERY_TIMEOUT | 3 | Model discovery timeout in seconds |
+| OLLAMA_CHAT_TIMEOUT | 60 | Chat timeout in seconds per HTTP request |
+| OLLAMA_EMBED_TIMEOUT | 15 | Embedding timeout in seconds per HTTP request |
+
 ## Usage examples
 
 The existing CLI and tool responses are in Spanish. Try the following requests using fictional records:
@@ -187,7 +239,7 @@ DATABASE_PATH="$(mktemp -d)/manual.db" python probar_function_calling.py
 ## Privacy and limitations
 
 - By default, chat and embeddings are sent to Ollama on localhost and data is persisted locally. ChromaDB anonymized telemetry is disabled. Installation and model downloads require internet access.
-- Changing `OLLAMA_BASE_URL` can send queries, identifiers and retrieved context to another host. Logs and databases may contain input data and are stored without application-level encryption. Use fictional records for this prototype.
+- Changing `OLLAMA_BASE_URL` can send queries, identifiers and retrieved context to another host. The application logs operational metadata without recording prompts, tool arguments or results. Databases and older logs may contain personal data and are stored without application-level encryption. Use fictional records for this prototype.
 - Natural-language routing depends on the model and hardware. Only the first native tool call is executed per request; requests are independent.
 - Identifier validation checks presence only. Processing is a simulation, with no external government integrations or enforced state-transition graph.
 - The RAG corpus covers the bundled static documentation. Answers and model-generated summaries can be inaccurate.
@@ -195,7 +247,7 @@ DATABASE_PATH="$(mktemp -d)/manual.db" python probar_function_calling.py
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for planned API, web interface, dashboard, containerization, CI and bilingual terminal support.
+See [ROADMAP.md](ROADMAP.md) for completed API work and planned web interface, dashboard, containerization, CI and bilingual terminal support.
 
 ## Author
 

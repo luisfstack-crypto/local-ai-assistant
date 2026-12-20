@@ -10,7 +10,7 @@ from rich.table import Table
 
 from app.database import initialize_database
 from app.llm.ollama_client import LocalOllamaClient, _small_model_warning
-from app.llm.prompts import SYSTEM_ROUTING_PROMPT, SYNTHESIS_SYSTEM_PROMPT, SYNTHESIS_USER_TEMPLATE
+from app.services.chat_service import route_message, synthesize_message
 from app.llm.tool_router import FunctionalToolRouter
 from app.logger import logger, log_user_query
 
@@ -52,13 +52,8 @@ def main_orchestrator_loop() -> None:
 
             log_user_query(user_input)
 
-            messages = [
-                {"role": "system", "content": SYSTEM_ROUTING_PROMPT},
-                {"role": "user", "content": user_input}
-            ]
-
             with console.status("[bold yellow]Consultando a Ollama...[/bold yellow]"):
-                raw_llm_response = LocalOllamaClient.prompt_inference(messages, options={"temperature": 0.0})
+                raw_llm_response = route_message(user_input)
 
             show_mode_info()
 
@@ -93,19 +88,8 @@ def main_orchestrator_loop() -> None:
                 ))
                 continue
 
-            synthesis_user_prompt = SYNTHESIS_USER_TEMPLATE.format(
-                user_input=user_input,
-                tool_name=metrics["tool_selected"],
-                tool_result=str(execution_payload["payload"])
-            )
-
-            synthesis_messages = [
-                {"role": "system", "content": SYNTHESIS_SYSTEM_PROMPT},
-                {"role": "user", "content": synthesis_user_prompt}
-            ]
-
             with console.status("[bold green]Generando respuesta final..."):
-                final_output = LocalOllamaClient.prompt_inference(synthesis_messages, routing=False)
+                final_output = synthesize_message(user_input, metrics["tool_selected"], execution_payload["payload"])
 
             console.print(Panel(final_output, title="Respuesta Final", border_style="green"))
 
@@ -114,7 +98,7 @@ def main_orchestrator_loop() -> None:
             break
         except Exception as system_exception:
             console.print(f"[bold red]Error crítico: {str(system_exception)}[/bold red]")
-            logger.error(f"Error crítico en main: {system_exception}")
+            logger.error("Critical CLI error: %s", type(system_exception).__name__)
 
 if __name__ == "__main__":
     main_orchestrator_loop()
