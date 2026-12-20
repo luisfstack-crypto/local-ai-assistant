@@ -110,6 +110,7 @@ class TestRouteAndExecute:
         raw = '{"tool_name": "cambiar_estado_tramite", "arguments": {"tramite_id": 9999, "estado": "completed"}}'
         result, metrics = router.route_and_execute(raw)
         assert "error" in result["payload"]
+        assert metrics["execution_success"] is False
 
     def test_json_con_error_de_parseo(self, router):
         raw = 'esto no es json'

@@ -1,3 +1,4 @@
+from contextlib import closing
 from typing import List, Dict, Any, Optional
 from app.database import get_db_connection
 
@@ -5,7 +6,7 @@ class TramiteService:
     @staticmethod
     def insert_procedure(data: Dict[str, Any]) -> int:
         """Guarda un nuevo trámite en SQLite."""
-        with get_db_connection() as conn:
+        with closing(get_db_connection()) as conn, conn:
             cursor = conn.cursor()
             query = """
                 INSERT INTO procedures (applicant_name, curp, rfc, nss, procedure_type, status, priority, remarks)
@@ -22,7 +23,7 @@ class TramiteService:
     @staticmethod
     def fetch_procedures(status: Optional[str] = None, limit: int = 10) -> List[Dict[str, Any]]:
         """Busca registros de trámites en base de datos."""
-        with get_db_connection() as conn:
+        with closing(get_db_connection()) as conn, conn:
             cursor = conn.cursor()
             if status:
                 query = "SELECT * FROM procedures WHERE status = ? ORDER BY id DESC LIMIT ?"
@@ -35,7 +36,7 @@ class TramiteService:
     @staticmethod
     def update_procedure_status(procedure_id: int, status: str, remarks: Optional[str] = None, error_msg: Optional[str] = None, auto: int = 0) -> bool:
         """Modifica el estado de un trámite."""
-        with get_db_connection() as conn:
+        with closing(get_db_connection()) as conn, conn:
             cursor = conn.cursor()
             query = """
                 UPDATE procedures 
@@ -49,7 +50,7 @@ class TramiteService:
     @staticmethod
     def fetch_by_id(procedure_id: int) -> Optional[Dict[str, Any]]:
         """Encuentra un trámite por su ID de forma unívoca."""
-        with get_db_connection() as conn:
+        with closing(get_db_connection()) as conn, conn:
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM procedures WHERE id = ?", (procedure_id,))
             row = cursor.fetchone()
@@ -58,7 +59,7 @@ class TramiteService:
     @staticmethod
     def log_action(action: str, agent: str, details: str) -> None:
         """Registra una acción interna de auditoría."""
-        with get_db_connection() as conn:
+        with closing(get_db_connection()) as conn, conn:
             cursor = conn.cursor()
             cursor.execute("INSERT INTO activity_logs (action_performed, executed_by, details) VALUES (?, ?, ?)", (action, agent, details))
             conn.commit()

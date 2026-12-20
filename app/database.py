@@ -1,15 +1,19 @@
 import sqlite3
+from contextlib import closing
+from pathlib import Path
 from app.config import DATABASE_PATH
 
 def get_db_connection() -> sqlite3.Connection:
     """Establece una conexión activa a SQLite."""
+    if DATABASE_PATH != ":memory:":
+        Path(DATABASE_PATH).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DATABASE_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 def initialize_database() -> None:
     """Inicializa el esquema relacional de la base de datos."""
-    with get_db_connection() as conn:
+    with closing(get_db_connection()) as conn, conn:
         cursor = conn.cursor()
         
         # Tabla transaccional para los trámites

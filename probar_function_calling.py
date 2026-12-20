@@ -94,7 +94,7 @@ def _evaluate_pass_fail(esperada: str, metrics: dict, result: dict) -> str:
 
     # Caso: función inexistente → debe detectar error
     if esperada == "error":
-        if not exito and tool == "none":
+        if not exito and (tool in ("none", "error") or tool not in router.tool_registry):
             return "[green]PASÓ[/green] (error detectado correctamente)"
         return "[red]FALLÓ[/red] (debía rechazar la función inexistente)"
 

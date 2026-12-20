@@ -1,4 +1,6 @@
+from contextlib import closing
 import datetime
+from typing import Optional
 from typing import Dict, Any
 from app.database import get_db_connection
 from app.config import REPORTS_DIR
@@ -6,19 +8,20 @@ from app.config import REPORTS_DIR
 
 class ReportService:
     @staticmethod
-    def calculate_metrics() -> Dict[str, Any]:
+    def calculate_metrics(limit: Optional[int] = None) -> Dict[str, Any]:
         """Calcula métricas agregadas de negocio en tiempo real."""
-        with get_db_connection() as conn:
+        with closing(get_db_connection()) as conn, conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            query = """
                 SELECT
                     COUNT(*),
                     SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END),
                     SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),
                     SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END),
                     SUM(processed_by_automation)
-                FROM procedures
-            """)
+                FROM (SELECT * FROM procedures ORDER BY id DESC LIMIT ?)
+            """
+            cursor.execute(query, (-1 if limit is None else limit,))
             row = cursor.fetchone()
             return {
                 "total_records": row[0] or 0,
@@ -38,8 +41,8 @@ class ReportService:
         Returns:
             Ruta del archivo de reporte generado.
         """
-        metrics = ReportService.calculate_metrics()
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        metrics = ReportService.calculate_metrics(limit=limit)
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         report_filename = REPORTS_DIR / f"cierre_administrativo_{timestamp}.txt"
 
         with open(report_filename, "w", encoding="utf-8") as file:

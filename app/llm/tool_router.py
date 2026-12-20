@@ -90,6 +90,9 @@ class FunctionalToolRouter:
                 metrics["execution_success"] = True
                 return {"is_fallback": True, "payload": args}, metrics
 
+            if tool_name == "error":
+                raise ValueError(args.get("message", "Error de inferencia de Ollama."))
+
             if tool_name not in self.tool_registry:
                 error_msg = f"La herramienta '{tool_name}' no está registrada en el backend."
                 log_error("route_and_execute", error_msg)
@@ -110,7 +113,8 @@ class FunctionalToolRouter:
                 p.name for p in sig.parameters.values()
                 if p.default is inspect.Parameter.empty and p.name != "self"
             ]
-            missing_required = [p for p in required_params if p not in filtered_args or filtered_args.get(p) is None]
+            missing_required = [p for p in required_params if p not in filtered_args or filtered_args[p] is None
+                or (isinstance(filtered_args[p], str) and not filtered_args[p].strip())]
             if missing_required:
                 metrics["missing_required_args"] = missing_required
                 error_msg = f"Faltan argumentos obligatorios para {tool_name}: {missing_required}"
@@ -128,7 +132,10 @@ class FunctionalToolRouter:
             latency = (time.perf_counter() - start_time) * 1000
 
             metrics["latency_execution_ms"] = round(latency, 2)
-            metrics["execution_success"] = True
+            metrics["execution_success"] = execution_outcome.get("success", True)
+            if not metrics["execution_success"]:
+                metrics["error_captured"] = execution_outcome.get("error", "Error de ejecución")
+                return {"is_fallback": False, "error_state": True, "payload": execution_outcome}, metrics
 
             logger.info(f"Ejecución exitosa: {tool_name} en {latency:.2f}ms")
 

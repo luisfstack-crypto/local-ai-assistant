@@ -184,7 +184,7 @@ class LocalOllamaClient:
         return LocalOllamaClient._mode_used
 
     @staticmethod
-    def prompt_inference(messages: List[Dict[str, str]], options: Optional[Dict[str, Any]] = None) -> str:
+    def prompt_inference(messages: List[Dict[str, str]], options: Optional[Dict[str, Any]] = None, *, routing: bool = True) -> str:
         url = f"{OLLAMA_BASE_URL}/api/chat"
         payload = {
             "model": OLLAMA_MODEL,
@@ -194,9 +194,8 @@ class LocalOllamaClient:
         if options:
             payload["options"] = options
 
-        _small_model_warning()
         logger.info(f"Usando modelo: {OLLAMA_MODEL}")
-        use_tools = FC_MODE.lower() in ("auto", "nativo_tools")
+        use_tools = routing and FC_MODE.lower() in ("auto", "nativo_tools")
 
         if use_tools:
             try:
@@ -232,9 +231,11 @@ class LocalOllamaClient:
                 if msg.get("content"):
                     LocalOllamaClient._mode_used = "nativo_tools_sin_call"
                     logger.info("Modo nativo tools - respuesta textual (sin tool_call)")
-                    return msg["content"]
-
-                logger.warning("Modo nativo tools: respuesta sin tool_calls ni contenido")
+                    # A native reply can be a clarification; the JSON prompt
+                    # normalizes it to a registered tool or ask_user.
+                    logger.info("Normalizando respuesta con el prompt JSON")
+                else:
+                    logger.warning("Modo nativo tools: respuesta sin tool_calls ni contenido")
             except requests.exceptions.Timeout:
                 logger.warning("Timeout en modo tools nativo, usando mensajes originales para fallback")
             except requests.exceptions.ConnectionError:
@@ -246,24 +247,32 @@ class LocalOllamaClient:
                 logger.warning(f"Error en modo tools nativo ({e}), usando mensajes originales para fallback")
 
         # Fallback: usar los mensajes originales (incluyen SYSTEM_ROUTING_PROMPT)
-        LocalOllamaClient._mode_used = "prompt_json"
-        logger.info("Modo fallback: prompt JSON (sin tools nativo)")
+        if routing:
+            LocalOllamaClient._mode_used = "prompt_json"
+            payload["format"] = "json"
+            logger.info("Modo fallback: prompt JSON (sin tools nativo)")
 
         try:
             response = requests.post(url, json=payload, timeout=45)
             response.raise_for_status()
             return response.json()["message"]["content"]
         except requests.exceptions.Timeout:
+            if not routing:
+                raise RuntimeError("Ollama excedió el tiempo de espera durante la síntesis.")
             return json.dumps({
                 "tool_name": "error",
                 "arguments": {"message": "Error: Timeout de conexión con Ollama. El modelo tardó más de 45 segundos."}
             }, ensure_ascii=False)
         except requests.exceptions.ConnectionError:
+            if not routing:
+                raise ConnectionError(f"No se pudo conectar a Ollama en {OLLAMA_BASE_URL}.")
             return json.dumps({
                 "tool_name": "error",
                 "arguments": {"message": f"Error: No se pudo conectar a Ollama en {OLLAMA_BASE_URL}. Verifica que el servicio esté activo."}
             }, ensure_ascii=False)
         except Exception as e:
+            if not routing:
+                raise
             return json.dumps({
                 "tool_name": "error",
                 "arguments": {"message": f"Error de inferencia: {str(e)}"}

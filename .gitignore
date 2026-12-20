@@ -29,3 +29,25 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
+
+# Test, lint and packaging artifacts
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Local secrets and SQLite companion files
+.env.*
+!.env.example
+*.sqlite
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm

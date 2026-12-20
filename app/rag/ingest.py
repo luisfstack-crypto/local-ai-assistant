@@ -4,6 +4,7 @@ sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
 
 import requests
 import chromadb
+from chromadb.config import Settings
 from app.config import CHROMA_PATH, OLLAMA_BASE_URL, EMBEDDING_MODEL
 
 class OllamaEmbeddingBridge:
@@ -115,7 +116,9 @@ def ingest_static_knowledge() -> None:
             chunk_text = overlap_prefix + chunk_text
         chunks.append(chunk_text)
 
-    chroma_client = chromadb.PersistentClient(path=str(CHROMA_PATH))
+    chroma_client = chromadb.PersistentClient(
+        path=str(CHROMA_PATH), settings=Settings(anonymized_telemetry=False)
+    )
     embedding_fn = OllamaEmbeddingBridge()
     
     collection = chroma_client.get_or_create_collection(
@@ -124,14 +127,19 @@ def ingest_static_knowledge() -> None:
         metadata={"hnsw:space": "cosine"}
     )
 
-    existing = collection.get()
-    if existing and existing["ids"]:
-        collection.delete(ids=existing["ids"])
+    existing_ids = set(collection.get(include=[])["ids"])
 
     ids = [f"chunk_id_{idx}" for idx in range(len(chunks))]
     metadatas = [{"source": "knowledge_base.txt", "index": idx} for idx in range(len(chunks))]
 
-    collection.add(documents=chunks, ids=ids, metadatas=metadatas)
+    if not chunks:
+        raise ValueError("La base de conocimiento está vacía.")
+    # Generar los embeddings antes de actualizar el índice existente.
+    embeddings = embedding_fn(chunks)
+    collection.upsert(documents=chunks, ids=ids, metadatas=metadatas, embeddings=embeddings)
+    stale_ids = existing_ids.difference(ids)
+    if stale_ids:
+        collection.delete(ids=list(stale_ids))
     print(f"Éxito: {len(chunks)} fragmentos indexados en ChromaDB.")
 
 if __name__ == "__main__":

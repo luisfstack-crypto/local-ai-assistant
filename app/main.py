@@ -7,10 +7,9 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
-from rich.columns import Columns
 
 from app.database import initialize_database
-from app.llm.ollama_client import LocalOllamaClient, TOOL_SCHEMAS, _small_model_warning
+from app.llm.ollama_client import LocalOllamaClient, _small_model_warning
 from app.llm.prompts import SYSTEM_ROUTING_PROMPT, SYNTHESIS_SYSTEM_PROMPT, SYNTHESIS_USER_TEMPLATE
 from app.llm.tool_router import FunctionalToolRouter
 from app.logger import logger, log_user_query
@@ -23,8 +22,10 @@ def show_mode_info() -> None:
         color, label = "green", "Tools nativo"
     elif mode == "nativo_tools_sin_call":
         color, label = "yellow", "Tools nativo (sin tool_call)"
-    else:
+    elif mode == "prompt_json":
         color, label = "cyan", "Fallback por prompt JSON"
+    else:
+        color, label = "white", "Pendiente de inferencia"
     console.print(f"[bold {color}]Modo Function Calling: {label}[/bold {color}]")
 
 def main_orchestrator_loop() -> None:
@@ -104,10 +105,13 @@ def main_orchestrator_loop() -> None:
             ]
 
             with console.status("[bold green]Generando respuesta final..."):
-                final_output = LocalOllamaClient.prompt_inference(synthesis_messages)
+                final_output = LocalOllamaClient.prompt_inference(synthesis_messages, routing=False)
 
             console.print(Panel(final_output, title="Respuesta Final", border_style="green"))
 
+        except (EOFError, KeyboardInterrupt):
+            console.print("\n[yellow]Sistema detenido. Adiós.[/yellow]")
+            break
         except Exception as system_exception:
             console.print(f"[bold red]Error crítico: {str(system_exception)}[/bold red]")
             logger.error(f"Error crítico en main: {system_exception}")

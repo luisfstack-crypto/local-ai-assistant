@@ -1,12 +1,15 @@
 import time
 from typing import Dict, Any
 import chromadb
+from chromadb.config import Settings
 from app.config import CHROMA_PATH
 from app.rag.ingest import OllamaEmbeddingBridge
 
 class VectorRetriever:
     def __init__(self):
-        self.chroma_client = chromadb.PersistentClient(path=str(CHROMA_PATH))
+        self.chroma_client = chromadb.PersistentClient(
+            path=str(CHROMA_PATH), settings=Settings(anonymized_telemetry=False)
+        )
         self.embedding_fn = OllamaEmbeddingBridge()
         self.collection = self.chroma_client.get_collection(
             name="system_knowledge", 

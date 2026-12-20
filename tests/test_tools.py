@@ -148,8 +148,31 @@ class TestReportes:
 
 class TestRAG:
 
-    def test_buscar_conocimiento(self):
+    def test_buscar_conocimiento(self, monkeypatch, tmp_path):
+        from app.rag import ingest, retriever
+
+        # Exercise the actual persistent index with deterministic local vectors.
+        monkeypatch.setattr(ingest, "CHROMA_PATH", tmp_path / "chroma")
+        monkeypatch.setattr(retriever, "CHROMA_PATH", tmp_path / "chroma")
+        monkeypatch.setattr(
+            ingest.OllamaEmbeddingBridge, "__call__",
+            lambda self, input: [[1.0, 0.5] for _ in input],
+        )
+        ingest.ingest_static_knowledge()
         result = buscar_conocimiento_sistema("¿cómo funciona la máquina de estados?")
         assert result["success"] is True
-        assert "query_executed" in result
-        assert "injected_context" in result
+        assert result["injected_context"]
+        assert result["telemetry_metrics"]["retrieved_nodes"] == 2
+
+
+def test_reporte_respeta_limite(monkeypatch, tmp_path):
+    from app.services import report_service
+    from app.tools.report_tools import generar_reporte_cierre
+
+    monkeypatch.setattr(report_service, "REPORTS_DIR", tmp_path)
+    crear_tramite("Ana", "licencia")
+    crear_tramite("Luis", "pasaporte")
+    result = generar_reporte_cierre(limite=1)
+    from pathlib import Path
+    report = Path(result["exported_file_path"]).read_text(encoding="utf-8")
+    assert "Total de trámites registrados: 1" in report
